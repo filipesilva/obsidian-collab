@@ -4,6 +4,7 @@
   "description": "Signalling relay Worker for obsidian-collab",
   "scripts": {
     "dev": "wrangler dev",
+    "login": "wrangler login",
     "deploy": "wrangler deploy",
     "typecheck": "tsc",
     "usage": "node scripts/usage.mjs"
