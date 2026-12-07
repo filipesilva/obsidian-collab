@@ -1,6 +1,6 @@
 {
   "name": "obsidian-collab",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "description": "Peer-to-peer collaborative editing sessions for Obsidian notes",
   "main": "main.js",
   "type": "module",
