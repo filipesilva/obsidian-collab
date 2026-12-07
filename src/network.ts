@@ -13,7 +13,8 @@ export const TIMING = {
   relayProbe: 4000,
   peerPing: 5000,
   // The upkeep tick, with peers and alone. Alone it doubles up to aloneMax,
-  // as each tick then rejoins, and that costs the relay a few requests.
+  // rejoining each time until it gets there, as a rejoin costs the relay a
+  // few requests.
   relayCheck: 30000,
   alone: 10000,
   aloneMax: 120000,
@@ -198,9 +199,11 @@ export class Provider {
   }
 
   // The periodic upkeep, sooner while alone. Alone with nothing in
-  // progress, a rejoin costs nothing and announces again, which covers an
-  // announce a relay lost or a handshake that missed: Trystero's own next
-  // announce is a minute away.
+  // progress, a rejoin loses nothing and announces again at once, which
+  // covers an announce a relay lost or a handshake that missed: Trystero's
+  // own next announce is a minute away. Each costs the relay a few
+  // requests, so once the cycle reaches aloneMax it only checks the relays,
+  // and Trystero's announce every minute is enough.
   private schedule() {
     const alone = Math.min(this.timing.alone * 2 ** this.idleTicks, this.timing.aloneMax);
     this.checkTimer = window.setTimeout(() => void this.tick(), this.peers.length ? this.timing.relayCheck : alone);
@@ -210,8 +213,9 @@ export class Provider {
     if (this.destroyed) return;
     const idle = !this.peers.length && !this.peerIds.size && this.attempts === this.attemptsAtLastTick;
     this.attemptsAtLastTick = this.attempts;
+    const rejoin = idle && this.timing.alone * 2 ** this.idleTicks < this.timing.aloneMax;
     this.idleTicks = idle ? this.idleTicks + 1 : 0;
-    if (idle) await this.rejoin();
+    if (rejoin) await this.rejoin();
     else {
       this.checkRelays();
       await this.checkPeers();

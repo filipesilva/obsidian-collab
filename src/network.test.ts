@@ -561,14 +561,18 @@ describe('rejoining', () => {
   });
 
   // Each rejoin costs the relay a few requests, so alone the cycle slows
-  // down: here after 1, 2 and 4 s, then every 4 s.
-  it('rejoins less often the longer it is alone', { timeout: 30000 }, async () => {
+  // down and stops rejoining once it reaches aloneMax: here it rejoins after
+  // 1 and 2 s, then only probes every 4 s. Trystero's own announce is a
+  // minute away, past the end of the test.
+  it('stops rejoining once alone for a while', { timeout: 30000 }, async () => {
     const me = local(newConfig(LOCAL_RELAYS, { alone: 1000, aloneMax: 4000 }));
     try {
       expect(await me.provider.reachable).toBe(true);
-      const out = await sent(() => new Promise((r) => setTimeout(r, 12000)));
-      const joins = out.filter(([type, id]) => type === 'REQ' && id !== 'collab-probe');
-      expect(joins.length).toBeLessThanOrEqual(5);
+      // Past both rejoins and their announces.
+      await new Promise((r) => setTimeout(r, 8000));
+      const out = await sent(() => new Promise((r) => setTimeout(r, 9000)));
+      expect(out.length).toBeGreaterThan(0);
+      expect(out.filter(([type, id]) => type !== 'REQ' || id !== 'collab-probe')).toEqual([]);
     } finally {
       await me.provider.destroy();
     }
