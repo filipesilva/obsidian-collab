@@ -1,4 +1,4 @@
-import { App, TFile } from 'obsidian';
+import { App, MarkdownView, TFile } from 'obsidian';
 import { toHexString } from 'lib0/buffer';
 import { digest } from 'lib0/hash/sha256';
 import { Awareness } from 'y-protocols/awareness';
@@ -38,6 +38,7 @@ export class Collab {
   // Every wait races `closed`, which resolves false on disconnect.
   private close!: () => void;
   private closed = new Promise<false>((resolve) => (this.close = () => resolve(false)));
+  private waiting = 0;
 
   constructor(
     private app: App,
@@ -74,7 +75,7 @@ export class Collab {
 
   connect(onStatus: (status: Status) => void): void {
     const { relays, id, secret } = this.invite;
-    this.provider = new Provider(this.ydoc, { relays, room: roomName(id, secret), secret, rtc: this.rtc }, this.awareness);
+    this.provider = new Provider(this.ydoc, { relays, room: roomName(id, secret), secret, rtc: this.rtc, passive: this.passive() }, this.awareness);
     this.provider.onStatus = onStatus;
     this.provider.onPeers = (count) => {
       onStatus(this.status());
@@ -156,13 +157,37 @@ export class Collab {
     });
     const done = Promise.race([arrived, this.closed]);
     void done.then(stop);
-    return done;
+    return this.wait(done);
   }
 
   // Resolves true at the first full sync with any peer, false on disconnect.
   waitSynced(): Promise<boolean> {
     if (!this.provider) return Promise.resolve(false);
-    return Promise.race([this.provider.synced, this.closed]);
+    return this.wait(Promise.race([this.provider.synced, this.closed]));
+  }
+
+  private async wait(done: Promise<boolean>): Promise<boolean> {
+    this.waiting++;
+    this.updatePassive();
+    try {
+      return await done;
+    } finally {
+      this.waiting--;
+      this.updatePassive();
+    }
+  }
+
+  // The room announces itself only while a tab shows one of its notes, or
+  // while it waits for content, in case the peer who has it is passive too.
+  // Otherwise it only listens, and wakes when a peer that announces shows up.
+  private passive(): boolean {
+    if (this.waiting) return false;
+    const open = this.app.workspace.getLeavesOfType('markdown').map(({ view }) => (view instanceof MarkdownView ? view.file : null));
+    return !open.some((file) => file && this.contains(file.path));
+  }
+
+  private updatePassive(): void {
+    this.provider?.setPassive(this.passive());
   }
 
   // Creates the doc from the file. Only sharing does this: a doc seeded by
@@ -222,6 +247,7 @@ export class Collab {
   rebindAll(): void {
     const open = sourceViews(this.app);
     for (const doc of this.docs.values()) doc.rebind(open);
+    this.updatePassive();
   }
 
   async disconnect(): Promise<void> {

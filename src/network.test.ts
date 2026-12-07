@@ -52,8 +52,8 @@ class Peer {
 
   constructor(config: RoomOptions) {
     this.iframe = document.createElement('iframe');
-    const { room, secret, relays, timing } = config;
-    this.iframe.srcdoc = `<script>window.config = ${JSON.stringify({ room, secret, relays, timing })}</script>
+    const { room, secret, relays, timing, passive } = config;
+    this.iframe.srcdoc = `<script>window.config = ${JSON.stringify({ room, secret, relays, timing, passive })}</script>
 <script type="module" src="/src/test/peer.ts"></script>`;
     window.addEventListener('message', this.onMessage);
     document.body.appendChild(this.iframe);
@@ -621,6 +621,90 @@ describe('rejoining', () => {
       }
     } finally {
       await peer.leave();
+    }
+  });
+});
+
+// A passive room listens without announcing, so it costs the relays nothing
+// until a peer that is not passive shows up.
+describe('passive', () => {
+  const notProbes = (out: unknown[][]) => out.filter(([type, id]) => type !== 'REQ' || id !== 'collab-probe');
+
+  it('sends nothing but probes while alone', { timeout: 30000 }, async () => {
+    const me = local({ ...newConfig(LOCAL_RELAYS, QUICK), passive: true });
+    try {
+      expect(await me.provider.reachable).toBe(true);
+      await new Promise((r) => setTimeout(r, 1000));
+      const out = await sent(() => new Promise((r) => setTimeout(r, 10000)));
+      expect(out.length).toBeGreaterThan(0);
+      expect(notProbes(out)).toEqual([]);
+    } finally {
+      await me.provider.destroy();
+    }
+  });
+
+  it('wakes for a peer that is not passive', { timeout: 60000 }, async () => {
+    const config = newConfig(LOCAL_RELAYS, QUICK);
+    const me = local({ ...config, passive: true });
+    const peer = new Peer(config);
+    try {
+      await peer.waitText((t) => t === 'hello');
+      peer.insert('!');
+      await me.waitText((t) => t === 'hello!');
+    } finally {
+      await peer.leave();
+      await me.provider.destroy();
+    }
+  });
+
+  it('meets a passive peer once it goes active', { timeout: 60000 }, async () => {
+    const config = { ...newConfig(LOCAL_RELAYS, QUICK), passive: true };
+    const me = local(config);
+    const peer = new Peer(config);
+    try {
+      await new Promise((r) => setTimeout(r, 5000));
+      expect(me.provider.peers).toHaveLength(0);
+      me.provider.setPassive(false);
+      await peer.waitText((t) => t === 'hello', 15000);
+    } finally {
+      await peer.leave();
+      await me.provider.destroy();
+    }
+  });
+
+  it('stays connected while a peer is active', { timeout: 60000 }, async () => {
+    const config = newConfig(LOCAL_RELAYS, QUICK);
+    const me = local(config);
+    const peer = new Peer(config);
+    try {
+      await peer.waitText((t) => t === 'hello');
+      me.provider.setPassive(true);
+      await new Promise((r) => setTimeout(r, 7000));
+      expect(me.provider.peers).toHaveLength(1);
+      peer.insert('!');
+      await me.waitText((t) => t === 'hello!');
+    } finally {
+      await peer.leave();
+      await me.provider.destroy();
+    }
+  });
+
+  it('goes quiet when set passive while connected to a passive peer', { timeout: 60000 }, async () => {
+    const config = newConfig(LOCAL_RELAYS, QUICK);
+    const me = local(config);
+    const peer = new Peer({ ...config, passive: true });
+    try {
+      await peer.waitText((t) => t === 'hello');
+      me.provider.setPassive(true);
+      await peer.waitPeers(0, 15000);
+      // Past the rejoin.
+      await new Promise((r) => setTimeout(r, 2000));
+      const out = await sent(() => new Promise((r) => setTimeout(r, 8000)));
+      expect(notProbes(out)).toEqual([]);
+      expect(me.provider.peers).toHaveLength(0);
+    } finally {
+      await peer.leave();
+      await me.provider.destroy();
     }
   });
 });

@@ -40,6 +40,7 @@ export interface RoomOptions {
   relays: string[];
   rtc?: RTCConfiguration;
   timing?: Partial<typeof TIMING>;
+  passive?: boolean;
 }
 
 // Every relay socket Trystero holds, by URL. Trystero types it as any.
@@ -101,6 +102,9 @@ export class Provider {
   private checkTimer = 0;
   private attemptsAtLastTick = 0;
   private idleTicks = 0;
+  private passive: boolean;
+  private joinedPassive = false;
+  private rejoining: Promise<void> | null = null;
   private timing: typeof TIMING;
   onPeers: ((count: number) => void) | null = null;
   onStatus: ((status: Status) => void) | null = null;
@@ -111,6 +115,8 @@ export class Provider {
     readonly awareness = new Awareness(doc),
   ) {
     this.timing = { ...TIMING, ...opts.timing };
+    this.passive = !!opts.passive;
+    awareness.setLocalStateField('passive', this.passive);
     this.reachable = new Promise((resolve) => (this.resolveReachable = resolve));
     window.setTimeout(() => this.resolveReachable(false), this.timing.reachable);
     this.join();
@@ -182,6 +188,17 @@ export class Provider {
     return { relays, attempts: this.attempts, failures: this.failures };
   }
 
+  // Passive, the room listens without announcing, which costs the relays
+  // nothing, and wakes when a peer that is not passive shows up. Going
+  // active rejoins at once when alone, to be found. Going passive waits for
+  // the next tick, so a tab closed and opened again meanwhile costs nothing.
+  setPassive(passive: boolean): void {
+    if (passive === this.passive) return;
+    this.passive = passive;
+    this.awareness.setLocalStateField('passive', passive);
+    if (!passive && this.joinedPassive && !this.peers.length) void this.rejoin();
+  }
+
   // Relay sockets outlive rooms and can look open while dead, for example
   // after the app was in the background on a phone. Probe each open one
   // with a subscription a live relay answers at once, and close any that
@@ -213,7 +230,9 @@ export class Provider {
     if (this.destroyed) return;
     const idle = !this.peers.length && !this.peerIds.size && this.attempts === this.attemptsAtLastTick;
     this.attemptsAtLastTick = this.attempts;
-    const rejoin = idle && this.timing.alone * 2 ** this.idleTicks < this.timing.aloneMax;
+    // Going passive drops the peers, so it waits until they are all passive.
+    const switching = this.joinedPassive !== this.passive && (this.passive ? this.othersPassive() : !this.peers.length);
+    const rejoin = switching || (idle && !this.passive && this.timing.alone * 2 ** this.idleTicks < this.timing.aloneMax);
     this.idleTicks = idle ? this.idleTicks + 1 : 0;
     if (rejoin) await this.rejoin();
     else {
@@ -318,6 +337,7 @@ export class Provider {
       {
         appId: APP_ID,
         password: this.opts.secret,
+        passive: this.passive,
         relayConfig: { urls: this.opts.relays },
         rtcConfig: this.opts.rtc ?? { iceServers: [] },
         rtcPolyfill: ObservedPeerConnection,
@@ -346,16 +366,32 @@ export class Provider {
       this.awareness.setLocalState(this.awareness.getLocalState());
       this.onPeers?.(this.peerIds.size);
     };
-    this.room.onPeerLeave = (peerId) => {
-      this.peerIds.delete(peerId);
-      const gone = [...this.awareness.getStates()].filter(([, state]) => state.peer === peerId).map(([client]) => client);
-      removeAwarenessStates(this.awareness, gone, this);
-      this.onPeers?.(this.peerIds.size);
-    };
+    this.room.onPeerLeave = (peerId) => this.forget(peerId);
+    this.joinedPassive = this.passive;
   }
 
-  private async rejoin() {
-    this.peerIds.clear();
+  // Peers say in their awareness state whether they are passive. Older
+  // ones do not, and count as active.
+  private othersPassive(): boolean {
+    const states = [...this.awareness.getStates().values()];
+    return this.peers.every((id) => states.some((state) => state.peer === id && state.passive === true));
+  }
+
+  private forget(peerId: string) {
+    this.peerIds.delete(peerId);
+    const gone = [...this.awareness.getStates()].filter(([, state]) => state.peer === peerId).map(([client]) => client);
+    removeAwarenessStates(this.awareness, gone, this);
+    this.onPeers?.(this.peerIds.size);
+  }
+
+  // One at a time: the tick, a dead relay and going active can all ask.
+  private rejoin(): Promise<void> {
+    this.rejoining ??= this.leaveAndJoin().finally(() => (this.rejoining = null));
+    return this.rejoining;
+  }
+
+  private async leaveAndJoin() {
+    for (const peerId of [...this.peerIds]) this.forget(peerId);
     // Trystero's leave can reject on a channel that already closed
     // (dmotz/trystero#195). The room is gone either way.
     await this.room.leave().catch(() => {});

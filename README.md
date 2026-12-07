@@ -17,7 +17,7 @@ Help keep Obsidian Collab running by [self-hosting](#self-hosting) a community s
 3. Run `Collab: Share file` on the file you want to share
 4. Send peers the URL privately, anyone with the URL can sync the file
 5. Clicking the URL or using `Collab: Open URL` prompts Obsidian to create the shared file
-6. Files will sync between peers that are online
+6. Files will sync between peers that are online, as long as one of them has the file open
 7. When you're done working together run `Collab: Disconnect file`
 8. Changes you do while disconnected will sync when you connect again
 9. When you want to work together again run `Collab: Connect file`

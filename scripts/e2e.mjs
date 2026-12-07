@@ -359,6 +359,18 @@ await step('disconnect b, edit apart, reconnect and merge', async () => {
   }, 30000);
 });
 
+// With no tab on the note anywhere, both go quiet, which drops the
+// connection. Opening it again on one side brings the other back.
+await step('closing the note on both sides goes quiet, opening it connects again', async () => {
+  const passive = (v) => run(v, `[...${PLUGIN}.collabs.values()][0].provider.passive`);
+  for (const v of ['a', 'b']) run(v, `app.workspace.getLeavesOfType('markdown').forEach((l) => l.detach()); 'closed'`);
+  await until('both passive', () => passive('a') === 'true' && passive('b') === 'true', 5000);
+  await until('apart', () => collabs('a')[0]?.peers === 0 && collabs('b')[0]?.peers === 0, 60000);
+  await openIn('a', FILE);
+  await until('peers again', () => collabs('a')[0]?.peers === 1 && collabs('b')[0]?.peers === 1, 30000);
+  assert(passive('b') === 'true', 'b woke up active');
+});
+
 await step('stop sharing on b removes property and state', async () => {
   const id = parseInvite(url).id;
   await runAsync('b', `await ${PLUGIN}.stopSharingFile(app.vault.getFileByPath(${JSON.stringify(guestFile)})); return 'stopped';`);
@@ -372,7 +384,7 @@ await disconnectAll('a');
 const FOLDER = `${PREFIX} folder`;
 let folderUrl = '';
 await step('share a folder with nested notes in a', async () => {
-  await runAsync('a', `await app.vault.createFolder(${JSON.stringify(FOLDER)}); await app.vault.createFolder(${JSON.stringify(FOLDER + '/sub')}); await app.vault.create(${JSON.stringify(FOLDER + '/One.md')}, 'one [[Two]]\\n'); await app.vault.create(${JSON.stringify(FOLDER + '/sub/Two.md')}, 'two\\n'); await ${PLUGIN}.shareFolder(app.vault.getFolderByPath(${JSON.stringify(FOLDER)})); return 'shared';`);
+  await runAsync('a', `await app.vault.createFolder(${JSON.stringify(FOLDER)}); await app.vault.createFolder(${JSON.stringify(FOLDER + '/sub')}); await app.vault.create(${JSON.stringify(FOLDER + '/One.md')}, 'one [[Two]]\\n'); await app.vault.create(${JSON.stringify(FOLDER + '/sub/Two.md')}, 'two\\n'); await app.workspace.getLeaf(false).openFile(app.vault.getFileByPath(${JSON.stringify(FOLDER + '/One.md')})); await ${PLUGIN}.shareFolder(app.vault.getFolderByPath(${JSON.stringify(FOLDER)})); return 'shared';`);
   folderUrl = urlOf('a', `${FOLDER}/collab.md`);
   assert(parseInvite(folderUrl).folder === FOLDER, `folder url ${folderUrl}`);
   assert(collabs('a')[0]?.docs.length === 2, `docs ${JSON.stringify(collabs('a'))}`);
